@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+<meta name="generator" content="pandoc" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+<!--
+Font-awesome icons ie github or twitter
+-->
+<link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.8.1/css/all.css" integrity="sha384-50oBUHEmvpQ+1lW4y57PTFmhCaXp0ML5d60M1M7uH2+nqUivzIebhndOJK28anvf" crossorigin="anonymous">
+<link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.8.1/css/brands.css" integrity="sha384-n9+6/aSqa9lBidZMRCQHTHKJscPq6NW4pCQBiMmHdUCvPN8ZOg2zJJTkC7WIezWv" crossorigin="anonymous">
+
+<!--
+Google fonts api stuff
+-->
+<link href='https://fonts.googleapis.com/css?family=Helvetica' rel='stylesheet'>
+
+
+
+<title>Do Audit Committees Protect Financial Reporting Quality?</title>
+
+
+<script src="poster_files/kePrint-0.0.1/kePrint.js"></script>
+<link href="poster_files/lightable-0.0.1/lightable.css" rel="stylesheet" />
+
+
+
+
+<style>
+@page {
+size: 48in 36in;
+margin: 0;
+padding: 0;
+}
+body {
+margin: 0;
+font-size: 36pt;
+width: 48in;
+height: 36in;
+padding: 0;
+text-align: justify;
+font-family: Helvetica;
+}
+.poster_wrap {
+width: 48in;
+height: 36in;
+padding: 0cm;
+}
+.title_container {
+width: 100%;
+height: 15%;
+overflow: hidden;
+background-color: #1F3A5F;
+border: 0 solid #1F3A5F
+;
+}
+.logo_left {
+float: left;
+width: 10%;
+height: 100%;
+background-color: #1F3A5F;
+display: flex;
+align-items: center;
+justify-content: center;
+}
+.logo_right {
+float: right;
+width: 10%;
+height: 100%;
+background-color: #1F3A5F;
+display: flex;
+align-items: center;
+justify-content: center;
+}
+.poster_title {
+text-align: center;
+position: relative;
+float: left;
+width: 80%;
+height: 100%;
+color: #FFFFFF;
+top: 50%;
+transform: translateY(-50%);
+-webkit-transform: translateY(-50%);
+}
+#title {
+font-family: Helvetica;
+}
+/* unvisited link */
+a:link {
+color: #C8553D;
+text-decoration: none;
+}
+.mybreak {
+  break-before: column;
+}
+/* visited link */
+a:visited {
+color: #C8553D;
+text-decoration: none;
+}
+
+/* mouse over link */
+a:hover {
+color: #C8553D;
+text-decoration: none;
+}
+
+/* selected link */
+a:active {
+color: #C8553D;
+text-decoration: none;
+}
+.poster_body {
+-webkit-column-count: 1; /* Chrome, Safari, Opera */
+-moz-column-count: 1; /* Firefox */
+column-count: 1;
+-webkit-column-fill: auto;
+-moz-column-fill: auto;
+column-fill: auto;
+-webkit-column-rule-width: 1mm;
+-moz-column-rule-width: 1mm;
+column-rule-width: 1mm;
+-webkit-column-rule-style: dashed;
+-moz-column-rule-style: dashed;
+column-rule-style: dashed;
+-webkit-column-rule-color: #1F3A5F;
+-moz-column-rule-color: #1F3A5F;
+column-rule-color: #1F3A5F;
+column-gap: 1em;
+padding-left: 0.5em;
+padding-right: 0.5em;
+height: 100%;
+color: #000000
+background-color: #ffffff;
+}
+.poster_title h1 {
+font-size: 104pt;
+margin: 0;
+border: 0;
+font-weight: normal;
+}
+.poster_body_wrap{
+width: 48in;
+height: calc(100% - 17%);
+padding-top: calc(36in * 0.01);
+padding-bottom: calc(36in * 0.01);
+background-color: #ffffff;
+}
+.poster_title h3 {
+color: #2E6F9E;
+font-size: 68pt;
+margin: 0;
+border: 0;
+font-weight: normal;
+}
+.poster_title h3 > sup {
+  font-size: 35pt;
+  margin-left: 0.02em;
+}
+.poster_title h5 {
+color: #FFFFFF;
+font-size: ;
+margin: 0;
+border: 0;
+font-weight: normal;
+}
+img {
+margin-top: 0;
+margin-bottom: 0;
+}
+.section {
+  padding: 0.2em;
+}
+.poster_body h1 {
+text-align: center;
+color: #FFFFFF;
+font-size: 52pt;
+border: 2mm solid #1F3A5F;
+background-color: #1F3A5F;
+border-radius: 4mm 0mm;
+margin-top: 2mm;
+margin-bottom: 2mm;
+font-weight: normal;
+}
+.poster_body h2 {
+color: #000000;
+font-size: 40pt;
+padding-left: 4mm;
+font-weight: normal;
+}
+.span {
+width: 200%;
+}
+/* center align leaflet map,
+from https://stackoverflow.com/questions/52112119/center-leaflet-in-a-rmarkdown-document */
+.html-widget {
+margin: auto;
+position: sticky;
+margin-top: 2cm;
+margin-bottom: 2cm;
+}
+.leaflet.html-widget.html-widget-static-bound.leaflet-container.leaflet-touch.leaflet-fade-anim.leaflet-grab.leaflet-touch-drag.leaflet-touch-zoom {
+position: sticky;
+width: 100%;
+}
+pre.sourceCode.r, pre.sourceCode.python {
+background-color: #ffffff20;
+border: solid #2E6F9E 1mm;
+border-radius: 0.5em;
+padding: 4mm;
+margin: auto;
+margin-top: 1em;
+margin-bottom: 1em;
+/* align-items: center; */
+}
+div.sourceCode {
+background-color: transparent;
+width: 85%;
+margin-left: auto;
+margin-right: auto;
+}
+code.sourceCode.r, code.sourceCode.python {
+background-color: transparent;
+font-size: 20pt;
+border-radius: 2mm;
+}
+code {
+font-size: 25pt;
+font-family: monospace;
+background-color: #2E6F9E24;
+color: #2E6F9E;
+padding: 1.2mm;
+line-height: 1;
+border-radius: 2mm;
+}
+.caption {
+font-size: 20pt;
+}
+.table caption {
+font-size: 20pt;
+padding-bottom: 3mm;
+
+}
+code {
+font-size: 1em;
+font-family: monospace;
+background-color: #2E6F9E24;
+color: #1F3A5F;
+padding: 1.2mm;
+border-radius: 2mm;
+}
+.poster_title code {
+font-size: 1em;
+}
+table {
+font-size: 40px;
+margin: auto;
+border-top: 3px solid #666;
+border-bottom: 3px solid #666;
+}
+table thead th {
+border-bottom: 3px solid #ddd;
+}
+td {
+padding: 8px;
+}
+th {
+padding: 15px;
+}
+caption {
+margin-bottom: 10px;
+}
+.poster_body p {
+margin-right: 4mm;
+margin-left: 4mm;
+margin-top: 6mm;
+margin-bottom: 10mm;
+color: #000000
+}
+.poster_body ol {
+margin-right: 4mm;
+margin-left: 4mm;
+}
+#ul {
+margin-right: 4mm;
+margin-left: 4mm;
+}
+.references p {
+font-size: 20pt;
+}
+.orcid img {
+  width: 1em;
+}
+</style>
+</head>
+<body>
+
+
+<div class="poster_wrap">
+<div class="title_container">
+<!-- Left Logo  -->
+<div class="logo_left">
+</div>
+<!-- Poster Title -->
+<div class= "poster_title">
+<h1 id="title">Do Audit Committees Protect Financial Reporting Quality?</h1>
+<h3 id="author">Chan Yui Tung<sup></sup>, Muskaan Kaur<sup></sup>, Walia Priyanka K<sup></sup></h3>
+<h5 id="affiliation"><sup></sup> ACCT3112 Final Group Project</h5>
+</div>
+<!-- Right Logo  -->
+<div class="logo_right">
+</div>
+</div>
+
+<div class='poster_body_wrap'>
+<div class='poster_body'>
+<style type="text/css">
+/* Vertically centre the header content */
+.title_container {
+  display: flex;
+  align-items: center;
+}
+
+/* Centre the title, authors and affiliation */
+.poster_title {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* Remove excessive spacing */
+.poster_title h1 {
+  margin-top: 0;
+  margin-bottom: 5px;
+}
+
+.poster_title p {
+  margin-top: 3px;
+  margin-bottom: 3px;
+}
+
+/* Make affiliation the same size as author names */
+.poster_title .affiliation {
+  font-size: 68pt !important;
+}
+</style>
+<style>
+sup { display: none; }
+/* header: only make the author and course lines white (no structural changes) */
+[class*="author"], [class*="affiliation"], h3, h5 { color: #ffffff !important; }
+/* tables: bigger and full width */
+.sec table { width: 100% !important; table-layout: fixed; }
+.sec table, .sec table td, .sec table th { font-size: 38pt !important; line-height: 1.25 !important; }
+.sec table td, .sec table th { padding: 0.12in 0.15in !important; }
+.pgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 0.8in; align-items: stretch; }
+.pcol { display: flex; flex-direction: column; justify-content: space-between; }
+.sec { break-inside: avoid; }
+.sec h1 { margin-top: 0; }
+.pcol p, .pcol li { text-align: left; }
+.pcol ul, .pcol ol { margin-top: 0.05in; margin-bottom: 0.05in; padding-left: 0.5in; }
+.figure, figure { margin: 0.08in 0 0.05in 0; }
+p.caption, figcaption { font-size: 26pt !important; line-height: 1.15; text-align: center !important; margin: 2px 0 0 0; color: #333; }
+.bignums { display: flex; justify-content: space-between; text-align: center; margin: 0.12in 0 0.05in 0; }
+.bignums div { flex: 1; }
+.bignums .n { display: block; font-size: 66pt; font-weight: bold; color: #1F3A5F; line-height: 1.05; }
+.bignums .l { font-size: 26pt; color: #444; }
+.takeaway.big { font-size: 42pt; line-height: 1.3; }
+.takeaway { background: #DCE6F1; border-left: 0.14in solid #C8553D; padding: 0.15in 0.3in; margin: 0.1in 0; }
+.footer { font-size: 24pt; line-height: 1.2; }
+table { margin: 0.05in 0; }
+</style>
+<div class="pgrid">
+<div class="pcol">
+<div id="research-question" class="section level1 sec">
+<h1>Research question</h1>
+<p><strong>Do audit committee characteristics (independence, tenure, outside board seats, gender) relate to restatements, internal control weaknesses and earnings management? Does the market react differently?</strong></p>
+<ul>
+<li>SOX (2002) made the audit committee responsible for financial reporting oversight.</li>
+<li>Formal independence is now almost universal. Do the <em>remaining</em> differences still matter?</li>
+</ul>
+<div class="bignums">
+<div>
+<span class="n">12,179</span><span class="l">firm-years</span>
+</div>
+<div>
+<span class="n">1,596</span><span class="l">large US firms</span>
+</div>
+<div>
+<span class="n">6,879</span><span class="l">restatement events</span>
+</div>
+</div>
+</div>
+<div id="data-and-sample" class="section level1 sec">
+<h1>Data and sample</h1>
+<ul>
+<li><strong>ISS Directors:</strong> committee composition</li>
+<li><strong>Audit Analytics:</strong> restatements, SOX 404</li>
+<li><strong>Compustat:</strong> fundamentals, accruals</li>
+<li><strong>CRSP:</strong> daily returns</li>
+<li>Source: WRDS. US non-financial firms, <strong>FY2006 to FY2018</strong> (ISS coding changes before and after).</li>
+</ul>
+<div class="figure" style="text-align: center"><span style="display:block;" id="fig:funnel"></span>
+<img src="poster_files/figure-html/funnel-1.png" alt="Sample attrition (firm-years)" width="100%" />
+<p class="caption">
+Figure 1: Sample attrition (firm-years)
+</p>
+</div>
+</div>
+<div id="methods" class="section level1 sec">
+<h1>Methods</h1>
+<ol style="list-style-type: decimal">
+<li><strong>Restatement and ICW:</strong> logit, industry and year fixed effects, errors clustered by firm</li>
+<li><strong>Earnings management:</strong> absolute discretionary accruals (modified Jones model), OLS</li>
+<li><strong>Market reaction:</strong> event study, CAR[-1,+1] around restatement announcements</li>
+<li><strong>Committee measures:</strong> share independent, tenure, share <em>busy</em> (3+ boards), share female, size</li>
+</ol>
+</div>
+</div>
+<div class="pcol">
+<div id="result-1-no-effect-on-restatements-or-icw" class="section level1 sec">
+<h1>Result 1: no effect on restatements or ICW</h1>
+<div class="figure" style="text-align: center"><span style="display:block;" id="fig:coef"></span>
+<img src="poster_files/figure-html/coef-1.png" alt="Coefficient per 1 s.d. change, 95% CI" width="100%" />
+<p class="caption">
+Figure 2: Coefficient per 1 s.d. change, 95% CI
+</p>
+</div>
+<ul>
+<li>Independence: <strong>-0.57 (SE 0.71)</strong>; busy members: <strong>-0.11 (SE 0.20)</strong>. Neither is significant, and busy members have the opposite sign to H2.</li>
+<li>Only about 2% of committees are not fully independent, so there is almost <strong>no variation</strong> to test.</li>
+</ul>
+</div>
+<div id="result-2-longer-tenure-smaller-accruals" class="section level1 sec">
+<h1>Result 2: longer tenure, smaller accruals</h1>
+<div class="figure" style="text-align: center"><span style="display:block;" id="fig:tenure-da"></span>
+<img src="poster_files/figure-html/tenure-da-1.png" alt="Mean absolute discretionary accruals by committee tenure (15 bins)" width="100%" />
+<p class="caption">
+Figure 3: Mean absolute discretionary accruals by committee tenure (15 bins)
+</p>
+</div>
+<div class="takeaway">
+<p>Tenure coefficient <b>-0.0005 (SE 0.0001), p &lt; 0.001</b>: one s.d. (about 4 years) more tenure goes with accruals about <b>4% smaller</b>. Holds with performance-matched DA; no effect on signed DA.</p>
+</div>
+</div>
+</div>
+<div class="pcol">
+<div id="result-3-markets-punish-restatements" class="section level1 sec">
+<h1>Result 3: markets punish restatements</h1>
+<div class="figure" style="text-align: center"><span style="display:block;" id="fig:car"></span>
+<img src="poster_files/figure-html/car-1.png" alt="Left: mean three-day CAR by committee strength (weak = above-median busy members). Right: cumulative abnormal return path." width="100%" />
+<p class="caption">
+Figure 4: Left: mean three-day CAR by committee strength (weak = above-median busy members). Right: cumulative abnormal return path.
+</p>
+</div>
+<ul>
+<li>All 6,879 announcements: average three-day CAR <strong>-1.33%</strong> (t = -13.1); ISS subsample: <strong>-0.58%</strong>.</li>
+<li>Weak committees react more negatively (<strong>-0.83% vs -0.40%</strong>), but <strong>not significantly</strong> (p = 0.37).</li>
+</ul>
+</div>
+<div id="do-the-hypotheses-hold" class="section level1 sec">
+<h1>Do the hypotheses hold?</h1>
+<table class="table" style="margin-left: auto; margin-right: auto;">
+<thead>
+<tr>
+<th style="text-align:left;">
+Hypothesis
+</th>
+<th style="text-align:left;">
+Finding
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left;width: 40%; font-weight: bold;">
+H1 Independence
+</td>
+<td style="text-align:left;">
+Not supported (no variation)
+</td>
+</tr>
+<tr>
+<td style="text-align:left;width: 40%; font-weight: bold;">
+H2 Busy members
+</td>
+<td style="text-align:left;">
+Not supported (wrong sign)
+</td>
+</tr>
+<tr>
+<td style="text-align:left;width: 40%; font-weight: bold;">
+H3 Tenure
+</td>
+<td style="text-align:left;">
+Partly: smaller DA, not non-linear
+</td>
+</tr>
+<tr>
+<td style="text-align:left;width: 40%; font-weight: bold;">
+H4 Weak committees
+</td>
+<td style="text-align:left;">
+Suggestive only (p = 0.37)
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="conclusions" class="section level1 sec">
+<h1>Conclusions</h1>
+<div class="takeaway big">
+<p>Once formal independence rules are met, observable committee features do <b>little to separate good from bad reporters</b> among large US firms. <b>Tenure</b> is the only reliable association, and only with discretionary accruals.</p>
+</div>
+<p><strong>Limitations</strong></p>
+<ul>
+<li>Results are <strong>associations, not causal effects</strong></li>
+<li>ISS covers mainly <strong>large firms</strong></li>
+<li><strong>No financial expertise</strong> measure</li>
+<li>ISS coding changes limit the sample window</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+</div>
+
+</div>
+
+
+
+</body>
+</html>

@@ -1,0 +1,972 @@
+---
+title: "Audit Committees and Financial Reporting Quality"
+subtitle: "ACCT3112 Final Group Project"
+author:
+  - Chan Yui Tung 3036069690
+  - Muskaan Kaur 3036081464
+  - Walia Priyanka K 3035944310
+date: "Due: 01/12/2026"
+
+
+abstract: |
+  This paper asks whether the characteristics of audit committee members (independence, tenure, outside board commitments and gender) are related to the quality of financial reporting, and whether markets react differently to reporting failures depending on who sits on the committee. We combine ISS Directors, Audit Analytics, Compustat and CRSP data for 12,179 firm-years of large US firms (fiscal years 2006 to 2018) and 6,879 restatement announcements. We find no statistically significant relation between independence, busy members or female representation and the probability of a restatement or an internal control weakness; independence in particular has almost no variation because nearly all committees are fully independent. Longer average tenure, however, is associated with significantly smaller absolute discretionary accruals, about 4% of the mean for a one standard deviation increase in tenure. Restatement announcements are met with an average three-day abnormal return of -1.33% (-0.58% in the ISS subsample). The reaction is more negative when the committee has many busy members (-0.83% versus -0.40%), but this difference is not statistically significant. Overall, once formal independence rules are met, the observable features of audit committees explain little of the variation in reporting quality.
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    fig_caption: true
+    df_print: kable
+    includes:
+      before_body: pagebreak.tex
+fontsize: 11pt
+geometry: margin=0.9in
+bibliography: refs.bib
+header-includes:
+  - \usepackage[section]{placeins}
+  - \usepackage{float}
+  - \def\and{\\}
+  - \usepackage{tocloft}
+  - \setlength{\cftbeforesecskip}{0.2em}
+link-citations: true
+params:
+  refresh: false     
+  show_code: false   
+---
+
+```{r setup, include=FALSE}
+# ------------------------------------------------------------------
+# PROJECT LAYOUT: keep this Rmd and refs.bib in the project root.
+# ------------------------------------------------------------------
+knitr::opts_chunk$set(echo = params$show_code, message = FALSE, warning = FALSE,
+                      fig.align = "center", out.width = "88%", fig.height = 3.8, cache = FALSE,
+                      fig.pos = "H")
+
+library(tidyverse)
+library(lubridate)
+library(janitor)
+library(here)
+library(slider)
+library(fixest)
+library(modelsummary)
+library(kableExtra)
+library(patchwork)
+library(ggcorrplot)
+library(broom)
+library(scales)
+
+options(modelsummary_factory_default = "kableExtra", width = 80)
+theme_set(theme_minimal(base_size = 10))
+set.seed(3112)
+
+dir.create(here("data", "raw"),   recursive = TRUE, showWarnings = FALSE)
+dir.create(here("data", "clean"), recursive = TRUE, showWarnings = FALSE)
+raw <- function(f) here("data", "raw", f)
+
+col_main <- "#1F3A5F"; col_alt <- "#C8553D"; col_light <- "#2E6F9E"
+```
+
+```{r config, include=FALSE}
+cfg <- list(
+  start_year = 2004, end_year = 2022,        
+  main_start = 2006, main_end = 2018,        
+
+  # WRDS tables (Audit Analytics)
+  t_restate = "audit_audit_comp.feed39_financial_restatements",
+  t_icfr    = "audit_audit_comp.feed11_sox_404_internal_controls",
+
+  # ISS Directors 
+  iss_cols = c(cusip = "cusip", year = "year", director = "director_detail_id",
+               classification = "classification", audit = "audit_membership",
+               since = "dirsince", expert = NA_character_, gender = "female"),
+  iss_indep_codes  = c("I", "I-NED"),          
+  iss_audit_codes  = c("1", "chair", "member"),
+  iss_expert_codes = c("Y", "1"),
+  iss_year_shift   = -1,                       
+  busy_cutoff      = 3,      # busy: >= 3 public boards in total
+
+  # Audit Analytics 
+  aa_cols   = c(cik = "company_fkey", begin = "res_begin_date", end = "res_end_date", filed = "file_date"),
+  icfr_cols = c(cik = "company_fkey", fye = "fye_ic_op", flag = "ic_is_effective"),
+  icfr_flag_codes = c("N")                     
+)
+getcol <- function(df, nm) if (!is.na(nm) && nm %in% names(df)) df[[nm]] else rep(NA, nrow(df))
+```
+
+```{r download, eval=params$refresh, include=FALSE}
+# ------------------------------------------------------------------
+# Caches raw tables in data/raw/.
+# ------------------------------------------------------------------
+library(DBI); library(RPostgres)
+wrds_user <- if (nzchar(Sys.getenv("WRDS_USER"))) Sys.getenv("WRDS_USER") else rstudioapi::showPrompt("WRDS", "WRDS username")
+wrds_pw   <- if (nzchar(Sys.getenv("WRDS_PW")))   Sys.getenv("WRDS_PW")   else rstudioapi::askForPassword("WRDS password")
+wrds <- dbConnect(Postgres(), host = "wrds-pgdata.wharton.upenn.edu", port = 9737,
+                  dbname = "wrds", sslmode = "require", user = wrds_user, password = wrds_pw)
+wrds_pull <- function(sql, file) { d <- dbGetQuery(wrds, sql); saveRDS(d, raw(file)); d }
+
+comp <- wrds_pull(paste0("select gvkey, cusip, datadate, fyear, at, sale, rect, ppegt, ib, ibc, oancf, xidoc, ",
+                         "lt, ceq, csho, prcc_f from comp.funda ",
+                         "where indfmt='INDL' and datafmt='STD' and consol='C' and popsrc='D' ",
+                         "and fyear between ", cfg$start_year - 1, " and ", cfg$end_year), "comp_funda.rds")
+compco <- wrds_pull("select gvkey, cik, sic from comp.company", "comp_company.rds")
+link   <- wrds_pull(paste0("select gvkey, lpermno as permno, linkdt, linkenddt from crsp.ccmxpf_linktable ",
+                           "where linktype in ('LU','LC') and linkprim in ('P','C')"), "ccm_link.rds")
+
+# ISS Directors splitted across two WRDS tables
+iss_need <- c("cusip", "year", "director_detail_id", "classification",
+              "audit_membership", "dirsince", "female", "outside_public_boards")
+iss_old <- dbGetQuery(wrds, "select * from risk.directors where year between 2004 and 2006")
+iss_new <- dbGetQuery(wrds, paste0("select * from risk.rmdirectors where year between 2007 and ", cfg$end_year + 1))
+as_chr  <- function(d) d %>% select(all_of(iss_need)) %>% mutate(across(everything(), as.character))
+iss_raw <- bind_rows(as_chr(iss_old), as_chr(iss_new))
+saveRDS(iss_raw, raw("iss_directors.rds"))
+
+aa_restate <- wrds_pull(paste0("select * from ", cfg$t_restate), "aa_restate.rds")
+aa_icfr    <- wrds_pull(paste0("select * from ", cfg$t_icfr),    "aa_icfr.rds")
+
+# CRSP daily returns only for firms that ever restated
+ev_cik <- unique(as.integer(aa_restate[[cfg$aa_cols[["cik"]]]]))
+ev_gv  <- compco %>% filter(as.integer(cik) %in% ev_cik) %>% dplyr::pull(gvkey)
+ev_pm  <- link %>% filter(gvkey %in% ev_gv) %>% dplyr::pull(permno) %>% unique()
+crsp <- wrds_pull(paste0("select a.permno, a.date, a.ret, b.vwretd from crsp.dsf a join crsp.dsi b ",
+                         "on a.date=b.date where a.permno in (", paste(ev_pm, collapse = ","), ") ",
+                         "and a.date between '", cfg$start_year - 3, "-01-01' and '", cfg$end_year + 2, "-12-31'"),
+                  "crsp_daily.rds")
+dbDisconnect(wrds)
+```
+
+```{r load-data, include=FALSE}
+files <- c("comp_funda", "comp_company", "ccm_link", "iss_directors", "aa_restate", "aa_icfr", "crsp_daily")
+have_data <- all(file.exists(raw(paste0(files, ".rds"))))
+if (have_data) {
+  comp_raw   <- readRDS(raw("comp_funda.rds"));    compco <- readRDS(raw("comp_company.rds"))
+  link       <- readRDS(raw("ccm_link.rds"));      iss_raw <- readRDS(raw("iss_directors.rds"))
+  aa_restate <- readRDS(raw("aa_restate.rds"));    aa_icfr <- readRDS(raw("aa_icfr.rds"))
+  crsp       <- readRDS(raw("crsp_daily.rds"))
+}
+knitr::opts_chunk$set(eval = have_data)   
+```
+
+\newpage
+# Introduction
+
+Financial statement restatements are one of the clear signs that a firm’s financial reporting has failed, and investors react sharply to them [@palmrose2004; @hennes2008]. Since the Sarbanes-Oxley Act (SOX) of 2002 [@sox2002], the audit committee has become the component of the board responsible for overseeing financial reporting, internal controls, and external auditors. Furthermore, under SOX and listing regulations, it is a requirement that this committee be entirely independent. Once those formal requirements are met, do the remaining differences among committees—such as tenure, external commitments, and composition—still matter for the quality of reporting?
+
+This paper investigates four related questions:
+
+1. Are audit committee independence, tenure and outside board commitments associated with the probability that a firm **restates** its financial statements?
+2. Are they associated with the disclosure of **internal control weaknesses** under SOX Section 404?
+3. Are they associated with **earnings management**, measured by absolute discretionary accruals?
+4. How does the **market react** to restatement announcements, and does the reaction depend on the quality of the audit committee?
+
+```{r framework, fig.height=1.9, fig.cap="Conceptual framework. Research questions 1 to 3 link audit committee characteristics to reporting quality; research question 4 links reporting failures to the market reaction."}
+fw <- tibble(x = c(1, 4, 7),
+             label = c("Audit committee\ncharacteristics\n(independence, tenure,\nbusy members, gender)",
+                       "Financial reporting\nquality\n(restatements, ICW,\ndiscretionary accruals)",
+                       "Market reaction\n(abnormal returns around\nrestatement announcements)"))
+ggplot(fw) +
+  geom_rect(aes(xmin = x - 1.15, xmax = x + 1.15, ymin = 0, ymax = 2), fill = "#DCE6F1", colour = col_main) +
+  geom_text(aes(x = x, y = 1, label = label), size = 2.8) +
+  annotate("segment", x = 2.25, xend = 2.75, y = 1, yend = 1, arrow = arrow(length = unit(0.2, "cm"))) +
+  annotate("segment", x = 5.25, xend = 5.75, y = 1, yend = 1, arrow = arrow(length = unit(0.2, "cm"))) +
+  annotate("text", x = 2.5, y = 1.35, label = "RQ1-RQ3", size = 2.8) +
+  annotate("text", x = 5.5, y = 1.35, label = "RQ4", size = 2.8) +
+  coord_cartesian(xlim = c(-0.3, 8.3), ylim = c(-0.1, 2.1)) + theme_void()
+```
+
+We combine ISS Directors, Audit Analytics, Compustat and CRSP data from Wharton Research Data Services. The main sample has 12,179 firm-years for 1,596 large US firms (fiscal years 2006 to 2018), plus 6,879 restatement announcements for the event study. We use logit and OLS models with industry and year fixed effects, and a market-model event study.
+
+Our main findings are as follows. We find no significant relation between committee independence, busy members or female representation and restatements or internal control weaknesses; independence barely varies (99.4% on average), so these tests have little power. Longer average tenure is associated with significantly smaller absolute discretionary accruals (about 4% of the mean per standard deviation). Restatements are followed by an average three-day abnormal return of -1.33% (-0.58% for ISS firms), somewhat more negative for committees with many busy members, but not significantly so.
+
+All results are associations, not causal effects, and apply mainly to large firms. Section 2 develops hypotheses, Section 3 describes the data, Section 4 the design, Sections 5 and 6 the results and robustness checks, Section 7 concludes, and Section 8 explains our use of R.
+
+# Background and hypotheses
+
+## Institutional background
+
+SOX [@sox2002] changed audit committees in three ways. Section 301 requires listed firms' committees to be fully independent and responsible for appointing and overseeing the auditor; Section 407 requires disclosure of whether a financial expert serves; and Section 404 requires management, and for accelerated filers the auditor, to assess internal control over financial reporting, starting with fiscal years ending after 15 November 2004. As a result, formal independence is now close to universal, which limits how much it can vary in the data.
+
+## Prior research and hypotheses
+
+**Independence.** Independent members should monitor management better; independence is linked to lower abnormal accruals [@klein2002] and fewer restatements [@abbott2004]. We expect higher independence to be associated with fewer problems (H1).
+
+**Busy directors.** Directors on many boards may have less time to monitor [@fich2006], although other evidence finds little harm [@ferris2003; @core1999]. We expect more busy members to be associated with worse reporting (H2).
+
+**Tenure.** Long tenure builds firm-specific knowledge but may also breed closeness to management, so we test for a non-linear relation without imposing a sign (H3).
+
+**Financial expertise.** Accounting expertise improves accruals quality and is valued by the market [@defond2005; @dhaliwal2010], but our ISS extract has no expertise flag, so we cannot test it.
+
+**Market reaction.** Restatements trigger sharply negative returns whose size depends on the type of restatement [@palmrose2004; @hennes2008]. If investors see a weak committee as a sign of a poor reporting environment, they should react more negatively (H4).
+
+| Hypothesis | Audit committee feature | Outcome | Predicted sign |
+|:-----------|:------------------------------|:----------------------------|:-----------------|
+| H1 | Higher independence | Restatement, ICW, absolute DA | Negative |
+| H2 | More busy members | Restatement, ICW, absolute DA | Positive |
+| H3 | Longer tenure | Restatement, ICW, absolute DA | Non-linear (ambiguous) |
+| H4 | Weaker committee (more busy members) | Abnormal return around restatement announcement | More negative |
+
+Table: Hypotheses and predicted signs (ICW = internal control weakness; DA = discretionary accruals).
+
+# Data and sample construction
+
+## Data sources
+
+All data come from Wharton Research Data Services [@wrds] and cover fiscal years 2004 to 2022; the main analysis uses a narrower window, explained below.
+
+- **ISS Directors (US):** one row per director, company and year, with classification, audit committee membership, year joined, other public boards and gender. It covers mainly large listed firms and is stored in a legacy table (to 2006) and a current table (2007 onwards).
+- **Audit Analytics:** restatements (restated period, filing date) and SOX 404 internal control opinions, identified by SEC Central Index Key (CIK).
+- **Compustat North America:** annual fundamentals for accruals and controls.
+- **CRSP:** daily returns and the value-weighted index [@crsp], linked to Compustat through the CRSP/Compustat merged link table.
+
+## Sample construction
+
+```{r compustat}
+attr_log <- tibble(step = character(), n = integer())
+add_step <- function(log, label, n) bind_rows(log, tibble(step = label, n = as.integer(n)))
+
+winsor <- function(x, p = 0.01) {
+  q <- quantile(x, c(p, 1 - p), na.rm = TRUE); pmin(pmax(x, q[1]), q[2])
+}
+
+comp0 <- comp_raw %>%
+  mutate(gvkey = as.character(gvkey), datadate = as.Date(datadate)) %>%
+  left_join(compco %>% mutate(gvkey = as.character(gvkey), cik = as.integer(cik),
+                              sic = suppressWarnings(as.integer(sic))), by = "gvkey") %>%
+  distinct(gvkey, fyear, .keep_all = TRUE) %>%
+  arrange(gvkey, fyear) %>%
+  group_by(gvkey) %>%
+  mutate(consec   = fyear - lag(fyear) == 1,
+         lag_at   = if_else(consec, lag(at), NA_real_),
+         lag_sale = if_else(consec, lag(sale), NA_real_),
+         lag_rect = if_else(consec, lag(rect), NA_real_),
+         growth   = if_else(consec & lag_sale > 0, sale / lag_sale - 1, NA_real_)) %>%
+  ungroup() %>%
+  filter(fyear >= cfg$start_year, fyear <= cfg$end_year)
+attr_log <- add_step(attr_log, "Compustat firm-years, FY2004-2022", nrow(comp0))
+
+comp1 <- comp0 %>% filter(!is.na(sic), !(sic >= 6000 & sic <= 6999), !(sic >= 4900 & sic <= 4999))
+attr_log <- add_step(attr_log, "Drop financials (SIC 6000-6999) and utilities (4900-4999)", nrow(comp1))
+
+comp <- comp1 %>%
+  mutate(sic2 = sic %/% 100,
+         ta   = (ibc - oancf + coalesce(xidoc, 0)) / lag_at,
+         x1   = 1 / lag_at,
+         x2   = (sale - lag_sale) / lag_at, # change in sales
+         x2m  = ((sale - lag_sale) - (rect - lag_rect)) / lag_at, # minus change in receivables
+         x3   = ppegt / lag_at,
+         size = log(at), lev = lt / at, roa = ib / lag_at, loss = as.integer(ib < 0),
+         mtb  = if_else(ceq > 0, csho * prcc_f / ceq, NA_real_),
+         cfo  = oancf / lag_at) %>%
+  filter(at > 0, lag_at > 0)
+attr_log <- add_step(attr_log, "Require positive current and lagged assets", nrow(comp))
+```
+
+Discretionary accruals (DA) come from the modified Jones model [@dechow1995], estimated for each two-digit SIC industry and fiscal year with at least 15 firms. Total accruals are regressed on inverse lagged assets, the change in sales and gross property (all scaled by lagged assets), and the fitted values, computed with sales net of receivables, are "normal" accruals; DA is actual minus normal accruals. We drop firms with lagged assets below $10 million, winsorize the inputs by year at the 1st and 99th percentiles, and use absolute DA as the main measure.
+
+```{r da-model}
+est_jones <- function(d) {
+  d_ok <- d %>% filter(if_all(c(ta, x1, x2, x3), is.finite))
+  if (nrow(d_ok) < 15) return(d %>% mutate(da = NA_real_))
+  fit <- lm(ta ~ x1 + x2 + x3, data = d_ok)
+  nda <- predict(fit, newdata = d %>% mutate(x2 = x2m)) 
+  d %>% mutate(da = ta - nda)
+}
+
+comp <- comp %>%
+  filter(lag_at >= 10) %>% # prior-year assets of at least $10 million
+  group_by(fyear) %>%
+  mutate(across(c(ta, x1, x2, x2m, x3), ~ winsor(.x))) %>%
+  ungroup() %>%
+  group_by(sic2, fyear) %>%
+  group_modify(~ est_jones(.x)) %>%
+  ungroup() %>%
+  group_by(gvkey) %>%
+  arrange(fyear, .by_group = TRUE) %>%
+  mutate(cfo_vol = slide_dbl(cfo, ~ sd(.x, na.rm = TRUE), .before = 3, .complete = TRUE)) %>%
+  ungroup() %>%
+  mutate(roa_q = ntile(roa, 5)) %>%
+  group_by(fyear, roa_q) %>%
+  mutate(da_pm = da - mean(da, na.rm = TRUE)) %>%   
+  ungroup() %>%
+  group_by(fyear) %>%
+  mutate(across(c(da, da_pm, size, lev, roa, growth, mtb, cfo_vol), ~ winsor(.x))) %>%
+  ungroup() %>%
+  mutate(abs_da = abs(da))
+```
+
+For each company-year we compute, over audit committee members, committee size, the share of independent members, average tenure (years since joining the board), the share of busy members (at least three public boards in total) and the share of women. Financial expertise is not in our ISS extract. ISS reports proxy years, so fiscal year equals ISS year minus one.
+
+```{r iss}
+ic <- cfg$iss_cols
+iss <- tibble(
+  cusip6      = substr(as.character(getcol(iss_raw, ic[["cusip"]])), 1, 6),
+  fyear       = as.integer(getcol(iss_raw, ic[["year"]])) + cfg$iss_year_shift,
+  director    = as.character(getcol(iss_raw, ic[["director"]])),
+  indep       = tolower(as.character(getcol(iss_raw, ic[["classification"]]))) %in% tolower(cfg$iss_indep_codes),
+  audit       = tolower(as.character(getcol(iss_raw, ic[["audit"]]))) %in% tolower(cfg$iss_audit_codes),
+  year_joined = suppressWarnings(as.integer(substr(as.character(getcol(iss_raw, ic[["since"]])), 1, 4))),
+  female      = toupper(as.character(getcol(iss_raw, ic[["gender"]]))) %in% c("1", "YES", "F", "FEMALE"),
+  outside_boards = suppressWarnings(as.numeric(as.character(getcol(iss_raw, "outside_public_boards"))))
+) %>%
+  filter(!is.na(cusip6), !is.na(director), fyear >= cfg$start_year, fyear <= cfg$end_year) %>%
+  distinct(cusip6, fyear, director, .keep_all = TRUE)
+
+ac <- iss %>%
+  filter(audit) %>%
+  group_by(cusip6, fyear) %>%
+  summarise(ac_size   = n(),
+            ac_indep  = mean(indep),
+            ac_full   = as.integer(mean(indep) == 1),
+            ac_tenure = mean(pmax(fyear - year_joined, 0), na.rm = TRUE),
+            ac_busy   = mean(outside_boards >= (cfg$busy_cutoff - 1), na.rm = TRUE),
+            ac_female = mean(female),
+            .groups = "drop") %>%
+  filter(ac_size >= 2)   # drop likely data gaps
+```
+
+ISS is linked to Compustat through the six-digit issuer CUSIP and fiscal year, and Compustat to Audit Analytics through the CIK. A firm-year is a **restatement** if its fiscal year-end lies in the restated period of a "Restatement - Financial" record (we exclude out-of-period adjustments); a restatement covering three years flags three firm-years. A firm-year has an **internal control weakness** (ICW) if its SOX 404 record reports ineffective internal control.
+
+```{r merge}
+cusip_map <- comp_raw %>%
+  transmute(gvkey = as.character(gvkey), fyear, cusip6 = substr(cusip, 1, 6)) %>%
+  distinct(gvkey, fyear, .keep_all = TRUE)
+
+panel <- comp %>%
+  left_join(cusip_map, by = c("gvkey", "fyear")) %>%
+  inner_join(ac, by = c("cusip6", "fyear")) %>%
+  distinct(gvkey, fyear, .keep_all = TRUE)
+attr_log <- add_step(attr_log, "Matched to ISS audit committee data", nrow(panel))
+
+# Restatement indicator 
+aa <- aa_restate %>% clean_names()
+ac_ <- cfg$aa_cols
+restate_events <- tibble(
+  cik   = as.integer(getcol(aa, ac_[["cik"]])),
+  begin = as.Date(getcol(aa, ac_[["begin"]])),
+  end   = as.Date(getcol(aa, ac_[["end"]])),
+  filed = as.Date(getcol(aa, ac_[["filed"]])),
+  type  = as.character(getcol(aa, "restatement_type_fkey"))
+) %>% filter(!is.na(cik), !is.na(begin), !is.na(end), !is.na(filed), type == "1")
+
+restate_fy <- panel %>%
+  filter(!is.na(cik)) %>% select(gvkey, cik, fyear, datadate) %>%
+  inner_join(restate_events, join_by(cik, between(datadate, begin, end))) %>%
+  distinct(gvkey, fyear) %>% mutate(restate = 1L)
+
+# Internal control weakness (SOX 404)
+ai <- aa_icfr %>% clean_names()
+ic_ <- cfg$icfr_cols
+icfr <- tibble(
+  cik = as.integer(getcol(ai, ic_[["cik"]])),
+  fye = as.Date(getcol(ai, ic_[["fye"]])),
+  icw = as.character(getcol(ai, ic_[["flag"]])) %in% cfg$icfr_flag_codes
+) %>% filter(!is.na(cik), !is.na(fye)) %>% mutate(lo = fye - 20, hi = fye + 20)
+
+icw_fy <- panel %>%
+  filter(!is.na(cik)) %>% select(gvkey, cik, fyear, datadate) %>%
+  inner_join(icfr, join_by(cik, between(datadate, lo, hi))) %>%
+  group_by(gvkey, fyear) %>% summarise(icw = as.integer(any(icw)), .groups = "drop")
+
+panel <- panel %>%
+  left_join(restate_fy, by = c("gvkey", "fyear")) %>%
+  left_join(icw_fy,     by = c("gvkey", "fyear")) %>%
+  mutate(restate = coalesce(restate, 0L)) %>%
+  filter(!is.na(cik))
+attr_log <- add_step(attr_log, "Have a CIK (needed for Audit Analytics)", nrow(panel))
+
+# lagged AC characteristics (robustness)
+panel <- panel %>%
+  arrange(gvkey, fyear) %>% group_by(gvkey) %>%
+  mutate(across(c(ac_indep, ac_tenure, ac_busy), ~ if_else(consec, lag(.x), NA_real_), .names = "l_{.col}")) %>%
+  ungroup()
+
+core_vars <- c("ac_size", "ac_indep", "ac_tenure", "ac_busy", "size", "lev", "roa", "loss", "growth", "mtb")
+reg_all <- panel %>% filter(if_all(all_of(core_vars), ~ is.finite(.x))) %>%
+  mutate(ac_tenure_sq = ac_tenure^2)
+attr_log <- add_step(attr_log, "Complete committee and control variables (FY2004-2022)", nrow(reg_all))
+
+reg_df <- reg_all %>% filter(fyear >= cfg$main_start, fyear <= cfg$main_end)
+attr_log <- add_step(attr_log, "Main sample: FY2006-2018 (consistent ISS coding)", nrow(reg_df))
+
+saveRDS(panel, here("data", "clean", "panel.rds"))
+```
+
+```{r attrition-table}
+attr_log %>%
+  mutate(n = comma(n)) %>%
+  kable(booktabs = TRUE, col.names = c("Sample selection step", "Firm-years"), align = c("l", "r"),
+        caption = "Sample attrition") %>%
+  kable_styling(latex_options = c("scale_down", "HOLD_position")) %>%
+  column_spec(1, width = "11cm")
+```
+
+The main sample has 12,179 firm-years for 1,596 firms. Most observations are lost at the ISS merge because ISS covers mainly large listed firms, so our results apply to that group. Regression samples are slightly smaller because the fixed-effects logit drops observations whose fixed-effect group has no variation in the outcome, and DA cannot be estimated in industry-years with fewer than 15 firms. industry-years with fewer than 15 firms.
+
+## Why we restrict the main sample to fiscal years 2006 to 2018
+
+The main sample has 12,179 firm-years for 1,596 firms. Most observations are lost at the ISS merge because ISS covers mainly large listed firms, so our results apply to that group. Regression samples are slightly smaller because the fixed-effects logit drops observations whose fixed-effect group has no variation in the outcome, and DA cannot be estimated in industry-years with fewer than 15 firms.
+
+```{r ac-trend, fig.height=4.2, fig.cap="Audit committee characteristics by fiscal year, full ISS-matched sample. Shaded area marks the main sample window. The breaks at FY2005/06 and FY2018/19 reflect changes in ISS coding."}
+ac_trend <- reg_all %>% group_by(fyear) %>%
+  summarise(`Committee size (members)` = mean(ac_size), `Average tenure (years)` = mean(ac_tenure),
+            `Share of busy members` = mean(ac_busy), `Share of female members` = mean(ac_female), .groups = "drop") %>%
+  pivot_longer(-fyear)
+ggplot(ac_trend, aes(fyear, value)) +
+  annotate("rect", xmin = cfg$main_start - 0.5, xmax = cfg$main_end + 0.5, ymin = -Inf, ymax = Inf,
+           fill = "grey80", alpha = 0.5) +
+  geom_line(linewidth = 0.9, colour = col_main) + geom_point(colour = col_main, size = 1.4) +
+  facet_wrap(~ name, scales = "free_y", ncol = 2) +
+  labs(x = "Fiscal year", y = NULL)
+```
+
+## Variables
+
+| Variable | Definition |
+|:---------|:-------------------------------------------------------------|
+| Restatement | 1 if the fiscal year lies within the restated period of a financial restatement (Audit Analytics, excluding out-of-period adjustments) |
+| ICW | 1 if the SOX 404 record reports internal control as not effective |
+| Absolute DA | Absolute value of modified Jones model discretionary accruals, estimated by industry and year |
+| AC independence | Share of audit committee members classified as independent (ISS) |
+| AC tenure | Average years since committee members joined the board |
+| AC busy | Share of committee members who sit on at least three public boards in total |
+| AC female | Share of committee members who are women |
+| AC size | Number of audit committee members |
+| Size | Natural log of total assets |
+| Leverage | Total liabilities divided by total assets |
+| ROA | Income before extraordinary items divided by lagged assets |
+| Loss | 1 if income before extraordinary items is negative |
+| Growth | Sales growth |
+| MTB | Market value of equity divided by book value of equity |
+
+Table: Variable definitions.
+
+## Descriptive statistics
+
+```{r summary-stats}
+vars_desc <- c("restate", "icw", "abs_da", "ac_size", "ac_indep", "ac_tenure", "ac_busy", "ac_female",
+               "size", "lev", "roa", "loss", "growth", "mtb")
+reg_df %>%
+  select(any_of(vars_desc)) %>%
+  pivot_longer(everything(), names_to = "Variable") %>%
+  group_by(Variable) %>%
+  summarise(N = sum(!is.na(value)), Mean = mean(value, na.rm = TRUE), SD = sd(value, na.rm = TRUE),
+            P25 = quantile(value, .25, na.rm = TRUE), Median = median(value, na.rm = TRUE),
+            P75 = quantile(value, .75, na.rm = TRUE), .groups = "drop") %>%
+  mutate(Variable = factor(Variable, levels = vars_desc)) %>% arrange(Variable) %>%
+  kable(booktabs = TRUE, digits = 3, format.args = list(big.mark = ","),
+        caption = "Summary statistics (main sample, FY2006-2018)") %>%
+  kable_styling(latex_options = c("scale_down", "HOLD_position"))
+```
+
+About 9.7% of firm-years fall in a restated period and 3.5% report an internal control weakness; mean absolute DA is 4.6% of lagged assets. The typical committee has about four members with seven years' average tenure, and about a quarter of members are busy. Independence averages 99.4% (only about 2% of firm-years have a committee that is not fully independent), and women hold about 15% of seats, rising from 11% to 24%.
+
+```{r trends, fig.height=4.2, fig.cap="Restatement rate and ICW rate (top) and average share of independent and busy committee members (bottom), main sample."}
+yr <- reg_df %>% group_by(fyear) %>%
+  summarise(Restatement = mean(restate), ICW = mean(icw, na.rm = TRUE),
+            Independence = mean(ac_indep), `Busy members` = mean(ac_busy), .groups = "drop")
+p1 <- yr %>% pivot_longer(c(Restatement, ICW)) %>%
+  ggplot(aes(fyear, value, colour = name)) + geom_line(linewidth = 1) + geom_point() +
+  scale_colour_manual(values = c(Restatement = col_main, ICW = col_alt)) +
+  scale_y_continuous(labels = percent) + labs(x = NULL, y = "Share of firm-years", colour = NULL)
+p2 <- yr %>% pivot_longer(c(Independence, `Busy members`)) %>%
+  ggplot(aes(fyear, value, colour = name)) + geom_line(linewidth = 1) + geom_point() +
+  scale_colour_manual(values = c(Independence = col_main, `Busy members` = col_alt)) +
+  scale_y_continuous(labels = percent, limits = c(0, 1)) +
+  labs(x = "Fiscal year", y = "Average share of committee", colour = NULL)
+p1 / p2
+```
+
+The restatement rate is roughly 9% in the early years, peaks at about 15% around fiscal year 2012 and falls to about 3.5% by 2018; the ICW rate is lower and follows a different path. Year fixed effects absorb these patterns. Independence stays near 100% and the busy share near a quarter.
+
+```{r corr, fig.cap="Correlation matrix of the main variables (main sample)."}
+reg_df %>% select(any_of(c("restate", "icw", "abs_da", "ac_indep", "ac_tenure", "ac_busy", "ac_size",
+                           "ac_female", "size", "lev", "roa", "growth", "mtb"))) %>%
+  cor(use = "pairwise.complete.obs") %>%
+  ggcorrplot(type = "lower", lab = TRUE, lab_size = 2.5, outline.color = "white")
+```
+
+Correlations among the key variables are modest; the largest in absolute value is about 0.46, so multicollinearity is not a concern. The raw correlations between the audit committee variables and the reporting outcomes are all close to zero, which anticipates the regression results.
+
+```{r rates-by-group, fig.height=5, fig.cap="Raw restatement and ICW rates by audit committee tenure tercile (top) and by share of busy members (bottom). Bars show 95% confidence intervals; no controls."}
+rate_df <- reg_df %>%
+  mutate(tenure_g = factor(ntile(ac_tenure, 3), labels = c("Short", "Medium", "Long")),
+         busy_g = cut(ac_busy, breaks = c(-Inf, 0, 0.3, Inf), labels = c("None", "Up to 30%", "Above 30%")))
+rate_plot <- function(df, grp, xlab) {
+  df %>%
+    pivot_longer(c(restate, icw), names_to = "outcome", values_to = "y") %>%
+    filter(!is.na(y)) %>%
+    group_by({{ grp }}, outcome) %>%
+    summarise(rate = mean(y), se = sqrt(rate * (1 - rate) / n()), .groups = "drop") %>%
+    mutate(outcome = recode(outcome, restate = "Restatement", icw = "Internal control weakness")) %>%
+    ggplot(aes({{ grp }}, rate, fill = outcome)) +
+    geom_col(position = position_dodge(0.8), width = 0.7) +
+    geom_errorbar(aes(ymin = pmax(rate - 1.96 * se, 0), ymax = rate + 1.96 * se),
+                  position = position_dodge(0.8), width = 0.2) +
+    scale_fill_manual(values = c(Restatement = col_main, `Internal control weakness` = col_alt)) +
+    scale_y_continuous(labels = percent) + labs(x = xlab, y = "Share of firm-years", fill = NULL)
+}
+(rate_plot(rate_df, tenure_g, "Audit committee tenure (terciles)") /
+   rate_plot(rate_df, busy_g, "Share of busy committee members")) + plot_layout(guides = "collect")
+```
+
+# Empirical design
+
+For firm $i$ in fiscal year $t$ we estimate
+
+$$\Pr(Y_{it}=1)=\Lambda\left(\beta_1\,\text{Indep}_{it}+\beta_2\,\text{Tenure}_{it}+\beta_3\,\text{Busy}_{it}+\beta_4\,\text{Size}^{AC}_{it}+\gamma' X_{it}+\mu_{j}+\tau_t\right)$$
+
+for $Y\in\{\text{Restatement},\text{ICW}\}$, where $\Lambda$ is the logistic function, and the same right-hand side by ordinary least squares for absolute discretionary accruals,
+
+$$|DA_{it}|=\alpha+\beta_1\,\text{Indep}_{it}+\beta_2\,\text{Tenure}_{it}+\beta_3\,\text{Busy}_{it}+\beta_4\,\text{Size}^{AC}_{it}+\gamma' X_{it}+\mu_{j}+\tau_t+\varepsilon_{it}.$$
+
+$X_{it}$ contains firm size, leverage, ROA, a loss indicator, sales growth and market-to-book; $\mu_j$ and $\tau_t$ are two-digit SIC and fiscal year fixed effects, and standard errors are clustered by firm. We add variables in four steps: committee size (column 1), plus independence (2), plus tenure and busy members (3), plus the female share (4). We use logit for the rare binary outcomes and report approximate average marginal effects. Controls are winsorized at the 1st and 99th percentiles by year.
+
+For RQ4 we estimate a market model over trading days -250 to -30 relative to each announcement (CRSP value-weighted index), define abnormal returns as actual minus predicted returns, and sum them over the event window:
+
+$$CAR_i[-1,+1]=\sum_{t=-1}^{+1}\left(R_{it}-\hat\alpha_i-\hat\beta_i R_{mt}\right).$$
+
+We then compare mean CARs across groups of committees and regress CAR on committee characteristics and controls:
+
+$$CAR_i=\delta_0+\delta' AC_i+\theta' Z_i+u_i.$$
+
+The event date is the Audit Analytics filing date, committee characteristics are from the last fiscal year ending before the announcement, and a committee is "weak" if its share of busy members is above the median.
+
+**Identification caveats.** Committee composition is chosen by the firm, so our estimates are associations, not causal effects; reverse causality and omitted variables are possible. We address this only partly, with lagged measures and firm fixed effects in the robustness checks.
+
+# Results
+
+```{r model-setup}
+ctrl <- c("size", "lev", "roa", "loss", "growth", "mtb")
+ac_sets <- list(
+  "(1)" = c("ac_size"),
+  "(2)" = c("ac_size", "ac_indep"),
+  "(3)" = c("ac_size", "ac_indep", "ac_tenure", "ac_busy"),
+  "(4)" = c("ac_size", "ac_indep", "ac_tenure", "ac_busy", "ac_female")
+)
+mk_fml <- function(y, x) as.formula(paste0(y, " ~ ", paste(c(x, ctrl), collapse = " + "), " | sic2 + fyear"))
+run_logit <- function(y, x, d = reg_df) feglm(mk_fml(y, x), data = d, family = "logit", vcov = ~gvkey)
+run_ols   <- function(y, x, d = reg_df) feols(mk_fml(y, x), data = d, vcov = ~gvkey)
+
+msum <- function(models, title, full = FALSE, note = NULL, ...) {
+  omit <- if (full) "Intercept" else "Intercept|^(size|lev|roa|loss|growth|mtb)$"
+  if (is.null(note) && !full)
+    note <- "All models include size, leverage, ROA, loss, sales growth, market-to-book, and industry and year fixed effects."
+  modelsummary(models, stars = TRUE, title = title, output = "kableExtra",
+               gof_omit = "AIC|BIC|Log|RMSE|Within|Adj", coef_omit = omit, notes = note, ...) %>%
+    kable_styling(latex_options = c("scale_down", "HOLD_position"), font_size = 8)
+}
+```
+
+## Restatements
+
+```{r rq1}
+m_rs <- map(ac_sets, ~ run_logit("restate", .x))
+msum(m_rs, "Logit: probability of a restatement (industry and year fixed effects; standard errors clustered by firm)")
+```
+
+Control variables behave as expected: higher ROA is associated with significantly fewer restatements (coefficient about -2.1), and higher leverage and sales growth with more (10% level); the full tables are in the appendix. None of the committee variables is significant. In column (3) the coefficients are -0.570 (SE 0.710) for independence, -0.010 (0.013) for tenure, -0.114 (0.200) for busy members and -0.021 (0.049) for committee size; the female share in column (4) is -0.336 (0.286). Independence has the predicted sign but a 95% interval of roughly -2.0 to +0.8, so the data cannot distinguish a large effect from none; busy members have the opposite sign to H2 and are far from significant.
+
+```{r rq1-ame}
+m3 <- m_rs[["(3)"]]
+p3 <- predict(m3, type = "response")
+k3 <- mean(p3 * (1 - p3))
+tidy(m3) %>%
+  filter(term %in% c("ac_indep", "ac_tenure", "ac_busy", "ac_size")) %>%
+  transmute(Variable = recode(term, ac_indep = "Independence (share)", ac_tenure = "Tenure (years)",
+                              ac_busy = "Busy members (share)", ac_size = "Committee size (members)"),
+            Coefficient = estimate,
+            `Approx. effect on Pr(restatement), pp` = 100 * k3 * estimate,
+            `Std. error, pp` = 100 * k3 * std.error) %>%
+  kable(booktabs = TRUE, digits = 3,
+        caption = "Approximate average marginal effects, restatement logit, column (3). Percentage points per one-unit change.") %>%
+  kable_styling(latex_options = c("scale_down", "HOLD_position"))
+```
+
+The table converts the coefficients into approximate average marginal effects. Even a one standard deviation (about four years) increase in tenure changes the restatement probability by well under one percentage point, against a sample rate of 9.7%, so the effects are economically small as well as insignificant.
+
+```{r rq1-tenure}
+m_ten <- run_logit("restate", c(ac_sets[["(3)"]], "ac_tenure_sq"))
+msum(list("Baseline (3)" = m_rs[["(3)"]], "With tenure squared" = m_ten),
+     "Testing non-linearity in audit committee tenure (restatement logit)")
+```
+
+H3 allows a non-linear tenure effect. Adding tenure squared gives coefficients of 0.006 (tenure) and -0.001 (tenure squared), both insignificant, so we find no evidence of non-linearity.
+
+## Internal control weaknesses
+
+```{r rq2}
+icw_df <- reg_df %>% filter(!is.na(icw))
+m_icw <- map(ac_sets, ~ run_logit("icw", .x, d = icw_df))
+msum(m_icw, "Logit: probability of an internal control weakness")
+```
+
+The results mirror those for restatements. Larger and more profitable firms are significantly less likely to report a weakness (size about -0.36, ROA about -2.0), while leverage (about 1.5), losses (0.54) and sales growth (0.30) raise it. The committee variables are insignificant: busy members -0.384 (0.261), tenure -0.009 (0.015), independence -0.355 (1.396), female share -0.079 (0.373), and busy members again have the sign opposite to H2.
+
+## Earnings management
+
+```{r rq3}
+m_da <- map(ac_sets, ~ run_ols("abs_da", .x))
+msum(m_da, "OLS: absolute discretionary accruals", fmt = 4)
+```
+
+Absolute discretionary accruals are the one outcome where a committee variable is significant. In columns (3) and (4), average tenure has a coefficient of -0.0005 (SE 0.0001, p < 0.001): with mean absolute DA of 0.046, one more year of tenure is associated with about 1% smaller accruals, and one standard deviation (about four years) with about 4% smaller. Independence, busy members (0.003, SE 0.002) and the female share are insignificant. Loss-making, fast-growing and high market-to-book firms have larger absolute accruals; larger firms have smaller.
+
+```{r da-plots, fig.height=5, fig.cap="Discretionary accruals and audit committee tenure. Top left: distribution of discretionary accruals (winsorized). Top right: absolute DA by tenure tercile. Bottom: mean absolute DA by tenure bin."}
+p_a <- ggplot(reg_df, aes(da)) + geom_histogram(bins = 60, fill = "grey60", colour = "white") +
+  labs(x = "Discretionary accruals (winsorized)", y = "Count")
+
+p_b <- reg_df %>% filter(!is.na(abs_da)) %>%
+  mutate(tenure_group = factor(ntile(ac_tenure, 3), labels = c("Short", "Medium", "Long"))) %>%
+  ggplot(aes(tenure_group, abs_da)) + geom_boxplot(outlier.alpha = 0.1, fill = "#DCE6F1") +
+  coord_cartesian(ylim = c(0, quantile(reg_df$abs_da, .95, na.rm = TRUE))) +
+  labs(x = "Average committee tenure (terciles)", y = "Absolute DA")
+
+p_c <- reg_df %>% filter(!is.na(abs_da)) %>% mutate(bin = cut_number(ac_tenure, 15)) %>%
+  group_by(bin) %>% summarise(x = mean(ac_tenure), y = mean(abs_da), .groups = "drop") %>%
+  ggplot(aes(x, y)) + geom_point(colour = col_main) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = col_alt) +
+  labs(x = "Average committee tenure (years), binned", y = "Mean absolute DA")
+
+(p_a | p_b) / p_c
+```
+
+The raw data show the same pattern: DA is centred on zero, the median absolute accrual is slightly lower in the highest tenure tercile, and mean absolute DA declines with tenure.
+
+## Summary of committee effects
+
+```{r coefplot, fig.height=3.8, fig.cap="Coefficients on audit committee variables for a one standard deviation change, with 95% confidence intervals. Logit coefficients are log-odds; the third panel is an OLS coefficient on absolute DA."}
+z <- function(x) as.numeric(scale(x))
+vars_z <- c("ac_indep", "ac_tenure", "ac_busy", "ac_size", "ac_female")
+reg_z <- reg_df %>% mutate(across(all_of(vars_z), z))
+icw_z <- reg_z %>% filter(!is.na(icw))
+x_full <- ac_sets[["(4)"]]
+mz <- list(Restatement = run_logit("restate", x_full, reg_z),
+           ICW         = run_logit("icw", x_full, icw_z),
+           `abs(DA)`   = run_ols("abs_da", x_full, reg_z))
+coef_df <- imap_dfr(mz, ~ tidy(.x, conf.int = TRUE) %>% mutate(model = .y))
+saveRDS(coef_df, here("data", "clean", "coef_df.rds"))  
+
+lab <- c(ac_indep = "Independence", ac_tenure = "Tenure", ac_busy = "Busy members",
+         ac_size = "Committee size", ac_female = "Female share")
+coef_df %>%
+  filter(term %in% names(lab)) %>%
+  mutate(term = factor(lab[term], levels = rev(lab)),
+         model = factor(model, levels = c("Restatement", "ICW", "abs(DA)"),
+                        labels = c("Restatement (logit)", "ICW (logit)", "Absolute DA (OLS)"))) %>%
+  ggplot(aes(estimate, term)) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey40") +
+  geom_pointrange(aes(xmin = conf.low, xmax = conf.high), colour = col_main) +
+  facet_wrap(~ model, scales = "free_x") +
+  labs(x = "Coefficient per one standard deviation (95% CI)", y = NULL)
+```
+
+Standardizing puts all outcomes on a comparable scale. In the logit panels every confidence interval includes zero, and in the OLS panel only tenure is clearly separated from zero: tenure is the only committee characteristic with a reliable association, and only for accruals.
+
+## Market reaction to restatement announcements
+
+```{r events}
+# Event = restatement filing (cik + filing date) matched to a CRSP security
+events <- restate_events %>%
+  distinct(cik, filed) %>%
+  inner_join(compco %>% mutate(cik = as.integer(cik)) %>% distinct(cik, gvkey), by = "cik") %>%
+  inner_join(link %>% mutate(gvkey = as.character(gvkey),
+                             linkdt = as.Date(linkdt),
+                             linkenddt = coalesce(as.Date(linkenddt), Sys.Date())),
+             by = "gvkey", relationship = "many-to-many") %>%
+  filter(filed >= linkdt, filed <= linkenddt) %>%
+  distinct(gvkey, filed, .keep_all = TRUE) %>%
+  transmute(event_id = row_number(), gvkey, permno, event_date = filed) %>%
+  filter(year(event_date) >= cfg$start_year, year(event_date) <= cfg$end_year)
+
+crsp <- crsp %>% mutate(date = as.Date(date)) %>% arrange(permno, date) %>%
+  distinct(permno, date, .keep_all = TRUE)
+rets_by <- split(crsp, crsp$permno)
+
+event_path <- function(permno, event_date) {
+  d <- rets_by[[as.character(permno)]]
+  if (is.null(d)) return(NULL)
+  idx <- which(d$date >= event_date)[1]
+  if (is.na(idx) || idx - 250 < 1 || idx + 10 > nrow(d)) return(NULL)
+  est <- d[(idx - 250):(idx - 30), ] %>% filter(!is.na(ret), !is.na(vwretd))
+  if (nrow(est) < 100) return(NULL)
+  mod <- lm(ret ~ vwretd, data = est)
+  w <- d[(idx - 10):(idx + 10), ]
+  if (anyNA(w$ret) || anyNA(w$vwretd)) return(NULL)
+  w$ar  <- w$ret - predict(mod, newdata = w)
+  w$rel <- -10:10
+  w[, c("rel", "ar")]
+}
+
+ev_paths <- events %>%
+  mutate(path = map2(permno, event_date, event_path)) %>%
+  filter(!map_lgl(path, is.null)) %>%
+  unnest(path)
+
+cars <- ev_paths %>% group_by(event_id, gvkey, event_date) %>%
+  summarise(car_m1_p1 = sum(ar[rel >= -1 & rel <= 1]),
+            car_m2_p2 = sum(ar[rel >= -2 & rel <= 2]),
+            car_0_p5  = sum(ar[rel >= 0 & rel <= 5]), .groups = "drop") %>%
+  mutate(across(starts_with("car_"), ~ winsor(.x)))
+
+ev_ac <- cars %>%
+  mutate(gvkey = as.character(gvkey)) %>%
+  inner_join(reg_df %>% select(gvkey, datadate, fyear, ac_indep, ac_tenure, ac_busy, ac_size, size, lev, roa, mtb),
+             join_by(gvkey, closest(event_date >= datadate))) %>%
+  mutate(weak_ac = ac_busy > median(ac_busy, na.rm = TRUE))
+```
+
+We match 8,262 restatement announcements to CRSP; 6,879 have enough return history for the market model, and 1,148 of these match a firm-year in our main sample.
+
+```{r car-summary}
+car_tab <- cars %>% summarise(across(starts_with("car_"),
+  list(Mean = ~ mean(.x), Median = ~ median(.x), t = ~ t.test(.x)$statistic, `% neg.` = ~ mean(.x < 0)))) %>%
+  pivot_longer(everything(), names_to = c("Window", "Stat"), names_pattern = "car_(.*)_(Mean|Median|t|% neg.)") %>%
+  pivot_wider(names_from = Stat, values_from = value) %>%
+  mutate(Window = recode(Window, m1_p1 = "[-1, +1]", m2_p2 = "[-2, +2]", `0_p5` = "[0, +5]"))
+saveRDS(car_tab, here("data", "clean", "car_tab.rds"))
+car_tab %>% kable(booktabs = TRUE, digits = 3,
+                  caption = paste0("Cumulative abnormal returns around restatement announcements (N = ",
+                                   format(nrow(cars), big.mark = ","), ")")) %>%
+  kable_styling(latex_options = c("scale_down", "HOLD_position"))
+```
+
+Restatements are met with a significantly negative reaction: the average three-day CAR is -1.33% (t = -13.1), 56.5% of announcements have a negative CAR, and results are similar for the five-day window (-1.49%) and the window starting at the announcement (-1.27%). The median (-0.6%) is smaller than the mean, reflecting a long left tail. The magnitude is smaller than in samples of more serious restatements [@palmrose2004], plausibly because our sample includes many minor restatements, the filing date may follow the first disclosure, and we winsorize returns.
+
+```{r car-all-path, fig.height=3.2, fig.cap="Cumulative average abnormal return around restatement announcements, all events. Day 0 is the announcement (filing) date."}
+path_all <- ev_paths %>% mutate(ar = winsor(ar)) %>% group_by(rel) %>%
+  summarise(m = mean(ar), .groups = "drop") %>% mutate(car = cumsum(m))
+ggplot(path_all, aes(rel, car)) +
+  geom_hline(yintercept = 0, colour = "grey60") + geom_vline(xintercept = 0, linetype = 2) +
+  geom_line(linewidth = 1, colour = col_main) + geom_point(colour = col_main) +
+  scale_y_continuous(labels = percent) +
+  labs(x = "Trading days relative to announcement", y = "Cumulative average abnormal return")
+```
+
+```{r car-dist, fig.height=3.2, fig.cap="Distribution of three-day CARs (left) and mean CAR by announcement year with 95% confidence intervals (right)."}
+p_h <- ggplot(cars, aes(car_m1_p1)) +
+  geom_histogram(bins = 60, fill = "grey60", colour = "white") +
+  geom_vline(xintercept = mean(cars$car_m1_p1), colour = col_alt, linewidth = 1) +
+  scale_x_continuous(labels = percent) + labs(x = "CAR[-1,+1]", y = "Count")
+p_y <- cars %>% mutate(yr = year(event_date)) %>% group_by(yr) %>%
+  summarise(m = mean(car_m1_p1), se = sd(car_m1_p1) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(factor(yr), m)) + geom_col(fill = col_light) +
+  geom_errorbar(aes(ymin = m - 1.96 * se, ymax = m + 1.96 * se), width = 0.3) +
+  scale_y_continuous(labels = percent) + labs(x = "Announcement year", y = "Mean CAR[-1,+1]") +
+  theme(axis.text.x = element_text(angle = 60, hjust = 1))
+p_h | p_y
+```
+
+The decline is concentrated around the announcement day, and the reaction is negative in most announcement years.
+
+In the 1,148-announcement ISS subsample the average CAR is -0.58% (median -0.20%, t = -2.47), smaller than in the full sample, possibly because large firms' restatements are partly anticipated (we have not tested this).
+
+```{r car-groups, fig.height=3, fig.cap="Mean three-day CAR for restatement announcements, by audit committee strength (95% confidence intervals). Weak = above-median share of busy members."}
+grp <- ev_ac %>% group_by(weak_ac) %>%
+  summarise(n = n(), m = mean(car_m1_p1), se = sd(car_m1_p1) / sqrt(n()), .groups = "drop") %>%
+  mutate(group = if_else(weak_ac, "Weak AC (above-median busy members)", "Strong AC"))
+t_g <- t.test(car_m1_p1 ~ weak_ac, data = ev_ac)
+saveRDS(grp, here("data", "clean", "car_groups.rds"))
+ggplot(grp, aes(group, m, fill = group)) +
+  geom_col(width = 0.55, show.legend = FALSE) +
+  geom_errorbar(aes(ymin = m - 1.96 * se, ymax = m + 1.96 * se), width = 0.15) +
+  geom_text(aes(label = paste0("n = ", n), y = m - 1.96 * se - 0.001), vjust = 1, size = 3) +
+  scale_fill_manual(values = c("Strong AC" = col_main, "Weak AC (above-median busy members)" = col_alt)) +
+  scale_y_continuous(labels = percent) + labs(x = NULL, y = "Mean CAR[-1,+1]",
+                                              caption = paste0("Difference in means: p-value = ", signif(t_g$p.value, 3)))
+```
+
+```{r car-path-groups, fig.height=3.6, fig.cap="Cumulative average abnormal return around the announcement, weak versus strong audit committees (ISS subsample)."}
+path_g <- ev_paths %>% mutate(gvkey = as.character(gvkey)) %>%
+  inner_join(ev_ac %>% select(event_id, weak_ac), by = "event_id") %>%
+  mutate(ar = winsor(ar)) %>%
+  group_by(weak_ac, rel) %>%
+  summarise(m = mean(ar), se = sd(ar) / sqrt(n()), .groups = "drop") %>%
+  group_by(weak_ac) %>% arrange(rel, .by_group = TRUE) %>%
+  mutate(car = cumsum(m), group = if_else(weak_ac, "Weak AC (above-median busy members)", "Strong AC")) %>% ungroup()
+saveRDS(path_g, here("data", "clean", "car_path.rds"))  
+
+ggplot(path_g, aes(rel, car, colour = group)) +
+  geom_line(linewidth = 1) + geom_point() + geom_vline(xintercept = 0, linetype = 2) +
+  scale_colour_manual(values = c("Strong AC" = col_main, "Weak AC (above-median busy members)" = col_alt)) +
+  scale_y_continuous(labels = percent) +
+  labs(x = "Trading days relative to announcement", y = "Cumulative average abnormal return", colour = NULL)
+```
+
+Weak committees (above-median share of busy members) see a more negative reaction (-0.83% versus -0.40%). The direction fits H4, but the difference is not significant (p = 0.37) with 487 and 661 observations, and the path plot is noisy.
+
+```{r car-reg}
+m_car <- list(
+  "AC only" = feols(car_m1_p1 ~ ac_indep + ac_tenure + ac_busy, data = ev_ac, vcov = "hetero"),
+  "+ controls" = feols(car_m1_p1 ~ ac_indep + ac_tenure + ac_busy + ac_size + size + lev + roa + mtb,
+                       data = ev_ac, vcov = "hetero"))
+msum(m_car, "Cross-sectional regression of CAR[-1,+1] on audit committee characteristics",
+     note = "Column (2) adds size, leverage, ROA and market-to-book as controls.")
+```
+
+In the regressions the busy-members coefficient is negative (-0.012 without controls, -0.018 with) and significant only at the 10% level in the second; a fully busy committee is associated with a CAR 1.8 percentage points lower. Independence and tenure are insignificant, and R-squared is only 0.003 and 0.011. We read this as weak, suggestive support for H4, given the small sample and the number of tests.
+
+# Robustness checks
+
+```{r robust}
+base_x <- ac_sets[["(3)"]]
+rob <- list(
+  "Baseline"            = run_logit("restate", base_x),
+  "Lagged AC measures"  = feglm(as.formula(paste("restate ~ l_ac_indep + l_ac_tenure + l_ac_busy + ac_size +",
+                                  paste(ctrl, collapse = "+"), "| sic2 + fyear")),
+                               data = reg_df, family = "logit", vcov = ~gvkey),
+  "Exclude 2008-2009"   = run_logit("restate", base_x, reg_df %>% filter(!fyear %in% 2008:2009)),
+  "All years (FY2004-22)" = run_logit("restate", base_x, reg_all),
+  "Large firms (>median)" = run_logit("restate", base_x, reg_df %>% filter(size > median(size))),
+  "Firm FE (linear prob.)" = feols(as.formula(paste("restate ~", paste(c(base_x, ctrl), collapse = "+"),
+                                    "| gvkey + fyear")), data = reg_df, vcov = ~gvkey)
+)
+rob_df <- imap_dfr(rob, function(m, nm) {
+  term <- if (nm == "Lagged AC measures") "l_ac_indep" else "ac_indep"
+  tidy(m, conf.int = TRUE) %>% filter(term == !!term) %>% mutate(spec = nm)
+})
+fe_ind <- rob_df %>% filter(spec == "Firm FE (linear prob.)")   
+rob_df <- rob_df %>% filter(spec != "Firm FE (linear prob.)") 
+```
+
+```{r robust-plot, fig.height=3.4, fig.cap="Coefficient on audit committee independence in restatement logits under alternative specifications (95% confidence intervals)."}
+ggplot(rob_df, aes(estimate, fct_rev(factor(spec, levels = names(rob))))) +
+  geom_pointrange(aes(xmin = conf.low, xmax = conf.high), colour = col_main) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey40") +
+  labs(x = "Coefficient on AC independence (logit, restatement)", y = NULL)
+```
+
+The figure shows the independence coefficient under five specifications. All estimates are negative (about -1.1 to -0.2) but every interval includes zero; the large-firm interval is widest, probably because nearly all large firms are fully independent (not verified). In a linear probability model with firm fixed effects, which uses only within-firm changes in committee characteristics, the coefficient on independence is `r sprintf("%.3f", fe_ind$estimate)` (standard error `r sprintf("%.3f", fe_ind$std.error)`), `r ifelse(abs(fe_ind$statistic) < 1.96, "which is not statistically distinguishable from zero", "which is statistically significant at the 5% level")`.
+
+```{r robust-da}
+m_alt <- list(
+  "|DA| (baseline)"          = run_ols("abs_da", base_x),
+  "|performance-matched DA|" = feols(mk_fml("abs(da_pm)", base_x), data = reg_df, vcov = ~gvkey),
+  "Signed DA"                = run_ols("da", base_x))
+msum(m_alt, "Alternative discretionary accrual measures", fmt = 4)
+```
+
+With a performance-matched measure [@kothari2005], tenure remains significant (0.1% level), so the result is not driven by the correlation between accruals and performance; tenure is unrelated to signed DA, so it is associated with smaller accruals in either direction. Other committee variables stay insignificant except busy members, positive at the 10% level for performance-matched DA; committee size flips sign across measures, so we do not interpret it.
+
+# Discussion and conclusion
+
+## Summary of findings
+
+```{r summary-table}
+tibble::tribble(
+  ~Hypothesis, ~`Main evidence`, ~Conclusion,
+  "H1: independence lowers problems",
+  "Restatement -0.570 (SE 0.710); ICW -0.355 (1.396); absolute DA -0.002 (0.012)",
+  "Not supported. Negative sign for restatements and ICW but insignificant, and almost no variation in independence.",
+  "H2: busy members raise problems",
+  "Restatement -0.114 (0.200); ICW -0.384 (0.261); absolute DA 0.003 (0.002)",
+  "Not supported. Wrong sign for the logit models and insignificant.",
+  "H3: non-linear effect of tenure",
+  "Linear tenure: restatement -0.010 (0.013); absolute DA -0.0005 (0.0001, p < 0.001). Squared term -0.001 (0.002)",
+  "Partly: longer tenure is associated with smaller absolute DA; no evidence of non-linearity.",
+  "H4: weak committees see worse market reactions",
+  "CAR -0.83% (weak) vs -0.40% (strong), p = 0.37; busy-members coefficient -0.018 (SE 0.010)",
+  "Weak, suggestive support; not significant at the 5% level."
+) %>%
+  kable(booktabs = TRUE, caption = "Summary of hypotheses and evidence.") %>%
+  kable_styling(latex_options = c("scale_down", "HOLD_position")) %>%
+  column_spec(1, width = "3.3cm") %>%
+  column_spec(2, width = "6.2cm") %>%
+  column_spec(3, width = "5.6cm")
+```
+
+## Interpretation
+
+Our main discovery is largely a null result: independence, busy members, and female representation do not significantly relate to restatements, internal control weakness, or discretionary accruals, although the market clearly punishes firms issuing restatements (-1.33% three-day CAR). We explain this by referring to two properties of the data. There is almost no variation in independence after the Sarbanes–Oxley Act, and firms in the sample tend to be large, well-followed, and monitored, which may cause them to provide sound reports, regardless of specific members of the board. 
+
+Tenure is the only feature that withstands all checks. It is associated with smaller absolute accruals, which could be explained by long-tenured members developing firm-specific knowledge making earnings management harder. It also may suggest reverse causality or omitted variables (maybe mature firms keep members longer and also experience predictable accruals). The negative coefficient on busy directors in the restatement and ICW models, opposite to our expectations for H2, was surprising and may be the result of busy directors serving firms with larger firm sizes (which had a correlation of approximately 0.3) and we did not consider this possibility.
+
+The implication of this result for investors and regulators is that committee characteristics, including committee independence, cannot effectively distinguish between good and bad reporters among large post-SOX firms.
+
+## Limitations
+
+- **Coverage:** ISS primarily covers large companies; therefore, its findings may not be applicable to smaller firms.
+- **Variables:** There is almost no variation in 'independence,' and there is no established metric for measuring financial expertise.
+- **Data coding:** Due to changes in ISS coding, we were restricted to using financial years from 2006 to 2018.
+- **Measurement:** The analysis includes only publicly disclosed 'restatements'; the filing date may lag behind the date when the information first became known; and DA are not a precise measure of earnings management.
+- **Endogeneity:** Committee composition is not determined randomly; thus, the results indicate only associations.
+- **Power and multiple tests:** Given that we tested various specifications, any single significant result (such as those concerning tenure and accruals) should be interpreted with caution; furthermore, the sub-sample used for the event study is relatively small.
+
+## Future work
+
+Future work could increase financial expertise and meeting frequency, including smaller firms, identified with changes in membership within the firm, and enhanced event studies with first disclosure dates and 8-K item 4.02 restatements [@hennes2008].
+
+## Conclusion
+
+This paper asked whether the characteristics of audit committees are related to financial reporting quality in large US firms after the Sarbanes-Oxley Act. Using 12,179 firm-years from fiscal years 2006 to 2018, we find that committee independence, the share of busy members and the share of women do not significantly predict restatements, internal control weaknesses or discretionary accruals. The longer average tenure of committees is the only exception: it is associated with significantly smaller absolute discretionary accruals. The restatement announcement triggers a markedly negative market reaction (3-day average of -1.33% CAR), which is somewhat negative for committees with many busy members, although not very pronounced. The key lesson is that once formal independence requirements are met, the committee-related characteristics visible in public data offer very little help in distinguishing good reporters from bad ones in the case of large companies. Future research should examine changes in accounting expertise, member efforts, and committee membership within firms.
+
+\newpage
+# How we used R
+
+We did the whole analysis in R, from the data download to the final tables and figures (workflow below).
+
+```{r workflow, fig.height=2.9, fig.cap="Analysis workflow in R."}
+wf <- tibble(
+  x = c(1, 4, 7, 7, 4, 1), y = c(3, 3, 3, 0.8, 0.8, 0.8),
+  label = c("1. Download\nWRDS with DBI /\nRPostgres", "2. Link and clean\nCUSIP, CIK, CCM\ndplyr joins",
+            "3. Construct variables\nmodified Jones,\ncommittee measures",
+            "4. Estimate models\nfixest: logit and OLS,\nclustered errors",
+            "5. Event study\nCRSP returns,\nmarket model", "6. Report\nR Markdown, knitr,\nkableExtra"))
+ggplot(wf) +
+  geom_rect(aes(xmin = x - 1.2, xmax = x + 1.2, ymin = y - 0.65, ymax = y + 0.65), fill = "#DCE6F1", colour = col_main) +
+  geom_text(aes(x = x, y = y, label = label), size = 2.8) +
+  annotate("segment", x = 2.3, xend = 2.7, y = 3, yend = 3, arrow = arrow(length = unit(0.18, "cm"))) +
+  annotate("segment", x = 5.3, xend = 5.7, y = 3, yend = 3, arrow = arrow(length = unit(0.18, "cm"))) +
+  annotate("segment", x = 7, xend = 7, y = 2.3, yend = 1.5, arrow = arrow(length = unit(0.18, "cm"))) +
+  annotate("segment", x = 5.7, xend = 5.3, y = 0.8, yend = 0.8, arrow = arrow(length = unit(0.18, "cm"))) +
+  annotate("segment", x = 2.7, xend = 2.3, y = 0.8, yend = 0.8, arrow = arrow(length = unit(0.18, "cm"))) +
+  coord_cartesian(xlim = c(-0.4, 8.4), ylim = c(0, 3.8)) + theme_void()
+```
+
+- **Data access:** We connect to WRDS PostgreSQL through DBI and RPostgres, and we cache raw tables as .rds files so the document can still be knitted without an active WRDS login. Passwords are never saved in these files.
+- **Wrangling:** This involved using `dplyr` and `tidyr`, including non-equi joins (`join_by(between())`, `closest()`). Additionally, `slider` was used for rolling volatility, and `janitor` for handling column names; to detect duplicates, we counted the number of rows after each join.
+- **Modelling:** The modified Jones model is fitted for each industry-year using `group_modify()` and `lm()`; in the event study, a custom function is applied to each announcement using `purrr::map2()`; and `fixest` is used to estimate logit and OLS models, incorporating fixed effects and clustered errors.
+- **Output:** We use `modelsummary` and `kableExtra` to build tables, along with `ggplot2`, `patchwork` and `ggcorrplot` for figures.
+- **Reproducibility:** fixed seeds, relative paths using `here`, package versions in the appendix, and a parameter that allows switching between a clean paper and full code version of the document.
+
+**What we learned.** Real world data rarely behaves the way we expect. When we first tried to merge the ISS and Compustat datasets, we ended up with zero rows because of a mismatch between 6 digit and 9 digit CUSIPs. On top of that, our independent variable stopped working from 2018 onwards since ISS changed its coding system. We caught both problems by printing counts and summaries at every step, which is why we now treat the year over year attrition table and descriptive statistics as essential checks. When we spotted flaws in the ISS coding, we did not brush them aside. Instead, we narrowed the sample window and included the full year results as a robustness check.
+
+\newpage
+
+# References {-}
+
+::: {#refs}
+:::
+
+\newpage
+
+# Appendix {-}
+
+## A.1 ISS coding differences across table versions {-}
+
+| Field | Legacy table (to 2006) | Current table (2007 onwards) | How we handle it |
+|:----------------------|:----------------------|:----------------------------|:----------------------|
+| Audit committee membership | 0 / 1 | "Chair", "Member" (blank otherwise); capitalization changes from 2012 | Treat 1, chair and member (any case) as members |
+| Director classification | I (independent), L (linked), E (executive), as we interpret the codes | I up to ISS year 2018; from ISS year 2019 mostly I-NED (independent non-executive), NI-NED and Exec | Treat I and I-NED as independent |
+| Gender | 0 / 1 | "Yes" (female), blank otherwise | Treat 1 and Yes as female |
+| Fiscal year | ISS proxy year | ISS proxy year | Fiscal year = ISS year - 1 |
+
+Table: Coding differences in the ISS Directors data and our treatment.
+
+## A.2 Software versions {-}
+
+```{r session, echo=FALSE, eval=TRUE}
+si <- sessionInfo()
+cat(si$R.version$version.string, "on", si$running, "\n\n")
+pk <- vapply(si$otherPkgs, function(p) p$Version, character(1))
+tibble::tibble(Package = names(pk), Version = unname(pk)) %>%
+  knitr::kable(booktabs = TRUE, caption = "Attached R packages") %>%
+  kableExtra::kable_styling(latex_options = c("scale_down", "HOLD_position"), font_size = 9)
+```
+
+## A.3 Full regression results {-}
+
+```{r appendix-full-tables}
+msum(m_rs,  "Full results: restatement logit", full = TRUE)
+msum(m_icw, "Full results: internal control weakness logit", full = TRUE)
+msum(m_da,  "Full results: absolute discretionary accruals (OLS)", full = TRUE, fmt = 4)
+```

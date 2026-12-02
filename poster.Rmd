@@ -1,0 +1,291 @@
+---
+title: "Do Audit Committees Protect Financial Reporting Quality?"
+author:
+  - name: "Chan Yui Tung"
+  - name: "Muskaan Kaur"
+  - name: "Walia Priyanka K"
+affiliation:
+  - address: "ACCT3112 Final Group Project"
+column_numbers: 1
+poster_height: "36in"
+poster_width: "48in"
+title_textsize: "104pt"
+author_textsize: "68pt"
+affiliation_textsize: "68pt"
+body_textsize: "36pt"
+sectitle_textsize: "52pt"
+font_family: "Helvetica"
+primary_colour: "#1F3A5F"
+secondary_colour: "#2E6F9E"
+accent_colour: "#C8553D"
+output:
+  posterdown::posterdown_html:
+    self_contained: false
+knit: pagedown::chrome_print
+---
+
+
+```{css, echo=FALSE}
+/* Vertically centre the header content */
+.title_container {
+  display: flex;
+  align-items: center;
+}
+
+/* Centre the title, authors and affiliation */
+.poster_title {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* Remove excessive spacing */
+.poster_title h1 {
+  margin-top: 0;
+  margin-bottom: 5px;
+}
+
+.poster_title p {
+  margin-top: 3px;
+  margin-bottom: 3px;
+}
+
+/* Make affiliation the same size as author names */
+.poster_title .affiliation {
+  font-size: 68pt !important;
+}
+```
+
+
+```{r setup, include=FALSE}
+# ------------------------------------------------------------------
+# HOW TO BUILD THE POSTER
+#   1. Knit the report Rmd first (it saves data/clean/panel.rds, coef_df.rds, car_path.rds, car_tab.rds).
+#   2. Knit this file. knit: pagedown::chrome_print writes poster_v2.pdf next to it.
+# TUNING: if content runs past the bottom of the page, lower body_textsize by 2pt (e.g. "34pt") or
+#         lower a fig.height below. If there is spare room at the bottom, raise them.
+# ------------------------------------------------------------------
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE,
+                      out.width = "100%", fig.align = "center", dpi = 200, fig.width = 9)
+library(tidyverse)
+library(scales)
+library(kableExtra)
+library(here)
+
+col_main <- "#1F3A5F"; col_alt <- "#C8553D"; col_light <- "#2E6F9E"
+theme_set(theme_minimal(base_size = 24) +
+            theme(plot.margin = margin(2, 8, 2, 2), legend.position = "bottom",
+                  legend.text = element_text(size = 20)))
+
+cl <- function(f) here("data", "clean", f)
+have <- all(file.exists(cl(c("panel.rds", "coef_df.rds", "car_path.rds", "car_tab.rds"))))
+knitr::opts_chunk$set(eval = have)
+if (have) {
+  panel    <- readRDS(cl("panel.rds"))
+  coef_df  <- readRDS(cl("coef_df.rds"))
+  car_path <- readRDS(cl("car_path.rds"))
+  car_tab  <- readRDS(cl("car_tab.rds"))
+}
+```
+
+<style>
+sup { display: none; }
+/* header: only make the author and course lines white (no structural changes) */
+[class*="author"], [class*="affiliation"], h3, h5 { color: #ffffff !important; }
+/* tables: bigger and full width */
+.sec table { width: 100% !important; table-layout: fixed; }
+.sec table, .sec table td, .sec table th { font-size: 38pt !important; line-height: 1.25 !important; }
+.sec table td, .sec table th { padding: 0.12in 0.15in !important; }
+.pgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 0.8in; align-items: stretch; }
+.pcol { display: flex; flex-direction: column; justify-content: space-between; }
+.sec { break-inside: avoid; }
+.sec h1 { margin-top: 0; }
+.pcol p, .pcol li { text-align: left; }
+.pcol ul, .pcol ol { margin-top: 0.05in; margin-bottom: 0.05in; padding-left: 0.5in; }
+.figure, figure { margin: 0.08in 0 0.05in 0; }
+p.caption, figcaption { font-size: 26pt !important; line-height: 1.15; text-align: center !important; margin: 2px 0 0 0; color: #333; }
+.bignums { display: flex; justify-content: space-between; text-align: center; margin: 0.12in 0 0.05in 0; }
+.bignums div { flex: 1; }
+.bignums .n { display: block; font-size: 66pt; font-weight: bold; color: #1F3A5F; line-height: 1.05; }
+.bignums .l { font-size: 26pt; color: #444; }
+.takeaway.big { font-size: 42pt; line-height: 1.3; }
+.takeaway { background: #DCE6F1; border-left: 0.14in solid #C8553D; padding: 0.15in 0.3in; margin: 0.1in 0; }
+.footer { font-size: 24pt; line-height: 1.2; }
+table { margin: 0.05in 0; }
+</style>
+
+```{r no-data, eval=!have, echo=FALSE, results='asis'}
+cat("**Knit the report Rmd first so the poster can load data/clean/*.rds.**\n")
+```
+
+::::: {.pgrid}
+
+:::: {.pcol}
+
+::: {.sec}
+# Research question
+
+**Do audit committee characteristics (independence, tenure, outside board seats, gender) relate to restatements, internal control weaknesses and earnings management? Does the market react differently?**
+
+- SOX (2002) made the audit committee responsible for financial reporting oversight.
+- Formal independence is now almost universal. Do the *remaining* differences still matter?
+
+<div class="bignums">
+<div><span class="n">12,179</span><span class="l">firm-years</span></div>
+<div><span class="n">1,596</span><span class="l">large US firms</span></div>
+<div><span class="n">6,879</span><span class="l">restatement events</span></div>
+</div>
+:::
+
+::: {.sec}
+# Data and sample
+
+- **ISS Directors:** committee composition
+- **Audit Analytics:** restatements, SOX 404
+- **Compustat:** fundamentals, accruals
+- **CRSP:** daily returns
+- Source: WRDS. US non-financial firms, **FY2006 to FY2018** (ISS coding changes before and after).
+
+```{r funnel, fig.height=3.9, fig.cap="Sample attrition (firm-years)"}
+tibble(step = c("Compustat, FY2004-22", "Non-financial, non-utility", "Positive assets",
+                "Matched to ISS", "Main sample, FY2006-18"),
+       n = c(215700, 130533, 116815, 18060, 12179)) %>%
+  mutate(step = factor(step, levels = rev(step))) %>%
+  ggplot(aes(n, step)) +
+  geom_col(fill = col_light, width = 0.7) +
+  geom_text(aes(label = comma(n)), hjust = -0.1, size = 8) +
+  scale_x_continuous(labels = comma, expand = expansion(mult = c(0, 0.32))) +
+  labs(x = NULL, y = NULL) +
+  theme(axis.text.x = element_blank(), panel.grid = element_blank(),
+        axis.text.y = element_text(size = 22))
+```
+:::
+
+::: {.sec}
+# Methods
+
+1. **Restatement and ICW:** logit, industry and year fixed effects, errors clustered by firm
+2. **Earnings management:** absolute discretionary accruals (modified Jones model), OLS
+3. **Market reaction:** event study, CAR[-1,+1] around restatement announcements
+4. **Committee measures:** share independent, tenure, share *busy* (3+ boards), share female, size
+:::
+
+::::
+
+:::: {.pcol}
+
+::: {.sec}
+# Result 1: no effect on restatements or ICW
+
+```{r coef, fig.height=5.3, fig.cap="Coefficient per 1 s.d. change, 95% CI"}
+lab <- c(ac_indep = "Independence", ac_tenure = "Tenure", ac_busy = "Busy members",
+         ac_size = "Committee size", ac_female = "Female share")
+coef_df %>%
+  filter(term %in% names(lab)) %>%
+  mutate(term = factor(lab[term], levels = rev(lab)),
+         model = factor(model, levels = c("Restatement", "ICW", "abs(DA)"),
+                        labels = c("Restatement\n(logit)", "ICW\n(logit)", "Absolute DA\n(OLS)"))) %>%
+  ggplot(aes(estimate, term)) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey40") +
+  geom_pointrange(aes(xmin = conf.low, xmax = conf.high), colour = col_main, linewidth = 1.2, size = 1) +
+  facet_wrap(~ model, scales = "free_x") +
+  scale_x_continuous(n.breaks = 3, guide = guide_axis(check.overlap = TRUE)) +
+  labs(x = NULL, y = NULL) +
+  theme(strip.text = element_text(size = 20, face = "bold", lineheight = 0.95),
+        axis.text.x = element_text(size = 17), axis.text.y = element_text(size = 22))
+```
+
+- Independence: **-0.57 (SE 0.71)**; busy members: **-0.11 (SE 0.20)**. Neither is significant, and busy members have the opposite sign to H2.
+- Only about 2% of committees are not fully independent, so there is almost **no variation** to test.
+:::
+
+::: {.sec}
+# Result 2: longer tenure, smaller accruals
+
+```{r tenure-da, fig.height=4.5, fig.cap="Mean absolute discretionary accruals by committee tenure (15 bins)"}
+core <- c("ac_size", "ac_indep", "ac_tenure", "ac_busy", "size", "lev", "roa", "loss", "growth", "mtb")
+reg <- panel %>% filter(fyear >= 2006, fyear <= 2018, if_all(all_of(core), ~ is.finite(.x)))
+
+reg %>% filter(!is.na(abs_da)) %>%
+  mutate(bin = cut_number(ac_tenure, 15)) %>%
+  group_by(bin) %>% summarise(x = mean(ac_tenure), y = mean(abs_da), .groups = "drop") %>%
+  ggplot(aes(x, y)) +
+  geom_point(size = 5, colour = col_main) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = col_alt, linewidth = 2) +
+  labs(x = "Average committee tenure (years)", y = "Mean absolute DA")
+```
+
+<div class="takeaway">
+Tenure coefficient <b>-0.0005 (SE 0.0001), p &lt; 0.001</b>: one s.d. (about 4 years) more tenure goes with accruals about <b>4% smaller</b>. Holds with performance-matched DA; no effect on signed DA.
+</div>
+:::
+
+::::
+
+:::: {.pcol}
+
+::: {.sec}
+# Result 3: markets punish restatements
+
+```{r car, fig.height=4.8, fig.width=11, fig.cap="Left: mean three-day CAR by committee strength (weak = above-median busy members). Right: cumulative abnormal return path."}
+bars <- tibble(group = c("Strong AC\n(n = 661)", "Weak AC\n(n = 487)"), m = c(-0.0040, -0.0083))
+p_bar <- ggplot(bars, aes(group, m, fill = group)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_text(aes(label = sprintf("%.2f%%", 100 * m)), vjust = 1.3, size = 8, fontface = "bold") +
+  scale_fill_manual(values = c(col_main, col_alt)) +
+  scale_y_continuous(labels = percent, expand = expansion(mult = c(0.25, 0.05))) +
+  labs(x = NULL, y = "Mean CAR[-1,+1]")
+
+p_path <- ggplot(car_path, aes(rel, car, colour = group)) +
+  geom_vline(xintercept = 0, linetype = 2) +
+  geom_line(linewidth = 1.8) + geom_point(size = 3) +
+  scale_colour_manual(values = c(col_main, col_alt), labels = c("Strong AC", "Weak AC")) +
+  scale_y_continuous(labels = percent) +
+  labs(x = "Days relative to announcement", y = "Cum. abnormal return", colour = NULL)
+
+patchwork::wrap_plots(p_bar, p_path, widths = c(1, 1.5))
+```
+
+- All 6,879 announcements: average three-day CAR **-1.33%** (t = -13.1); ISS subsample: **-0.58%**.
+- Weak committees react more negatively (**-0.83% vs -0.40%**), but **not significantly** (p = 0.37).
+:::
+
+::: {.sec}
+# Do the hypotheses hold?
+
+```{r scorecard}
+tibble::tribble(
+  ~Hypothesis, ~Finding,
+  "H1 Independence", "Not supported (no variation)",
+  "H2 Busy members", "Not supported (wrong sign)",
+  "H3 Tenure", "Partly: smaller DA, not non-linear",
+  "H4 Weak committees", "Suggestive only (p = 0.37)"
+) %>%
+  kable(format = "html", escape = TRUE) %>%
+  kable_styling(full_width = TRUE) %>%
+  column_spec(1, bold = TRUE, width = "40%")
+```
+:::
+
+::: {.sec}
+# Conclusions
+
+<div class="takeaway big">
+Once formal independence rules are met, observable committee features do <b>little to separate good from bad reporters</b> among large US firms. <b>Tenure</b> is the only reliable association, and only with discretionary accruals.
+</div>
+
+**Limitations**
+
+- Results are **associations, not causal effects**
+- ISS covers mainly **large firms**
+- **No financial expertise** measure
+- ISS coding changes limit the sample window
+:::
+
+
+::::
+
+:::::
